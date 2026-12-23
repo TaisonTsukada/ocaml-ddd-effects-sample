@@ -101,7 +101,7 @@ Usecase が投げたリクエスト (`perform`) は、外側で「ハンドラ�
 | **Usecase** | `lib/usecase/` | 業務ロジックの記述。Port の語彙を使って Effect を投げる。結果は自分の ADT で返す |
 | **Port** | `lib/port/` | 「何が欲しいか」の語彙（シグネチャ）の宣言。実装は持たない |
 | **Domain** | `lib/domain/` | 封印された Value Object（正しい値しか存在できない） |
-| **Gateway** | `lib/gateway/` | **腐敗防止層 (ACL)**。Driver の生データと Domain オブジェクトを相互変換する。回復不能な失敗は例外で落とす |
+| **Gateway** | `lib/gateway/` | **腐敗防止層 (ACL)**。Driver の生データと Domain オブジェクトを相互変換する。回復不能な失敗は例外を投げる |
 | **Driver** | `lib/driver/` | 外部ストレージ操作。Domain のことは一切知らない |
 | **結び目** | `lib/app/`, `bin/` | **Composition Root**。どの Port のリクエストをどの Gateway に繋ぐかを決定する |
 
@@ -177,7 +177,7 @@ let user_port ~store th =
 | --- | --- | --- | --- |
 | **入力不正** (空文字など) | 境界のバリデーション | `Result` (400) | アプリケーションの入口 (REST DTO) で弾く |
 | **ユーザー不在・メール重複** | 業務上の想定内分岐 | **Usecase の ADT** | 失敗ではなく正常なビジネス結果のひとつ |
-| **DB 接続断・行データ破損** | 回復不能な不測の事態 | **例外で落とす** | 業務ロジックで回復できないため型に持ち回らない |
+| **DB 接続断・行データ破損** | 回復不能な不測の事態 | **例外を投げる** (Dream が 500) | 業務ロジックで回復できないため型に持ち回らない |
 
 Port が `Result` を返さないため、Usecase 内に不要なエラー伝播のボイラープレート（`Result.bind` や `let*`）が一切登場しません。
 
@@ -190,6 +190,80 @@ Port が `Result` を返さないため、Usecase 内に不要なエラー伝播
 
 `dune-project` に `(implicit_transitive_deps false)` を設定しています。
 これにより、例えば「Driver が勝手に Domain の型を参照する」といったルール違反コードを書くと、コンパイル時にビルドエラーになります。
+
+### 4. Effect ハンドラと Lwt の相性問題を、lwt_direct で消す
+
+HTTP サーバーには [Dream](https://github.com/camlworks/dream) を使っています。Dream は **Lwt** ベースで、
+ハンドラの型は `request -> response Lwt.t` です。ここに Effect による DI を載せると、素のままでは制約がひとつ付きます。
+
+> **Effect ハンドラが有効なのは「スタックに積まれている間」だけ。**
+
+Lwt の `let*` は「ここで待つ」ように見えて、実際は **「続きをコールバックとして予約して、いったん抜ける」** 命令です。
+そのためハンドラを被せたブロックは予約だけして畳まれてしまい、続きの中の `perform` は `Effect.Unhandled` になります。
+
+```ocaml
+(* ❌ 素の Lwt では壊れる *)
+let di ~store inner request =
+  Composition_root.handler ~store (fun () -> inner request)
+
+let register request =
+  let* body = Dream.body request in   (* ← 続きを予約して抜けてしまう *)
+  Register_user.run ~name ~email      (* ← ここが走るときハンドラは畳まれている *)
+```
+
+やっかいなのは、Lwt は **「待つ必要がなかった場合はその場で続きを実行する」** ため、
+小さなボディだと壊れた書き方でも動いてしまう点です。**テストは通り、本番で落ちます。**
+
+#### lwt_direct を使う
+
+[`lwt_direct`](https://github.com/ocsigen/lwt)（Lwt 公式リポジトリ発、OCaml 5 のエフェクトで実装）を使うと、
+この制約が**概念ごと消えます**。`await` は「予約して抜ける」のではなく「中断して、再開されたら続きから走る」だけなので、
+スタックが崩れません。
+
+```ocaml
+(* lib/app/server.ml *)
+let app ~wrap request =
+  Lwt_direct.spawn @@ fun () ->
+  wrap @@ fun () -> Lwt_direct.await (Router.handle request)
+```
+
+`await` が投げる effect は（マッチしないので）DI ハンドラを素通りして `spawn` のハンドラへ届き、
+継続の再開時に `Effect.Deep` のハンドラは自分を再インストールします。結果として次の 3 つが同時に成り立ちます。
+
+| | |
+| --- | --- |
+| REST 層 | `Lwt_direct.await` を好きなだけ使ってよい（`Dream.body` もその場で読める） |
+| Gateway | 本物の非同期 I/O をしてよい（DB アクセスなど） |
+| Port / Usecase | それでも `Lwt.t` は一切現れない |
+
+唯一の条件は **DI ハンドラを `spawn` の「中」に置くこと**です。外に置くと promise を返して抜けてしまうので、
+従来どおり壊れます。
+
+```ocaml
+Lwt_direct.spawn (fun () -> di (fun () -> ... await ... perform ...))  (* ✅ *)
+di (fun () -> Lwt_direct.spawn (fun () -> ... await ... perform ...))  (* ❌ Effect.Unhandled *)
+```
+
+#### 既知の問題: lwt_direct 6.0.0 と `Dream.test`
+
+`Lwt_direct.spawn` は本体をキューに積み、`Lwt_main` の enter フックで走らせます。ところが `Lwt_main.run` のループは
+
+```text
+enter フック実行           ← ここで spawn の本体が走り、promise が解決する
+should_block = (paused_count () = 0)
+Lwt_engine.iter should_block
+poll して解決済みなら返る
+```
+
+という順序で、`should_block` をフックの **後** に計算します。`await` せずに終わるタスクだとキューが空になるため
+lwt_direct 側の `Lwt.pause` 挿入も働かず、`should_block` が true のまま `Lwt_engine.iter` に入ります。
+待つべき I/O が何も無い `Dream.test` では、ここで**永久に止まります**。
+
+- **実サーバー（`Dream.run`）では問題ありません。** ソケットがあるので起き上がれます
+  （実測で 100 リクエスト・最遅 1.1ms、停止なし）。
+- 止まるのはソケットを開かない `Dream.test` だけなので、E2E テストではリクエストごとに `Lwt.pause` を
+  ひとつ仕込んで `should_block` を false にしています（[`test/e2e/test_api.ml`](test/e2e/test_api.ml)）。
+  上流が直ったら消せます。
 
 ---
 
@@ -206,13 +280,17 @@ Port が `Result` を返さないため、Usecase 内に不要なエラー伝播
 ## ビルド・テスト・実行
 
 ### 必要要件
-- OCaml 5.3 以上 (Effect ハンドラ構文 `effect P, k ->` を利用)
-- Dune 3.24 以上
+- OCaml 5.5 以上 (動作確認は 5.5.2)
+  - Effect ハンドラ構文 `effect P, k ->` 自体は 5.3 からありますが、下限は動作確認済みの版に合わせています
+- Dune 3.25 以上
+- HTTP サーバーは [Dream](https://github.com/camlworks/dream) 2.0 / Lwt 6.1
+- `await` を直書きするために [lwt_direct](https://github.com/ocsigen/lwt) 6.0
+- 整形は ocamlformat 0.30.0 (`.ocamlformat` で固定)
 
 ### コマンド
 ```sh
 # 依存ライブラリのインストール
-opam install dune eio eio_main cohttp-eio http uri yojson ppx_yojson_conv logs fmt alcotest
+opam install dune dream lwt lwt_direct yojson ppx_yojson_conv alcotest
 
 # ビルド
 make build
@@ -225,7 +303,7 @@ make fmt
 
 # サーバー起動 (デフォルト: 8080 ポート)
 make run
-# ポート指定の場合: make run PORT=9090
+# ポート指定の場合: make run DREAM_PORT=9090
 ```
 
 ### API 動作確認

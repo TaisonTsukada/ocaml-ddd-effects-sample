@@ -1,4 +1,4 @@
-(lang dune 3.24)
+(lang dune 3.25)
 
 (name user_api)
 
@@ -23,18 +23,14 @@
  (synopsis
   "User registration API: effect-based dependency injection on the REST/Usecase/Port/Gateway/Driver architecture")
  (description
-  "Reimplementation of nymphium's \"dependencies lifted into effects\" article, laid out along the REST / Usecase / Port / Gateway (anti-corruption layer) / Driver architecture. Built on OCaml 5 effects, Eio and cohttp-eio.")
+  "Reimplementation of nymphium's \"dependencies lifted into effects\" article, laid out along the REST / Usecase / Port / Gateway (anti-corruption layer) / Driver architecture. Built on OCaml 5 effects and Dream.")
  (depends
   (ocaml
-   (>= 5.3))
+   (>= 5.5))
   dune
-  eio
-  eio_main
-  cohttp-eio
-  http
-  uri
+  dream
+  lwt
+  lwt_direct
   yojson
   ppx_yojson_conv
-  logs
-  fmt
   (alcotest :with-test)))

@@ -10,6 +10,6 @@ module Errors = User_api_domain.Errors
 type t = { error : string } [@@deriving yojson_of]
 
 (** パース失敗を HTTP の語彙へ翻訳する。REST 層の責務。 *)
-let to_http (e : Errors.t) : Http.Status.t * t =
+let to_http (e : Errors.t) : Dream.status * t =
   match e with
-  | `ConvertError field -> (`Bad_request, { error = "invalid " ^ field })
+  | `ConvertError field -> (`Bad_Request, { error = "invalid " ^ field })

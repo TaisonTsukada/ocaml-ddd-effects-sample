@@ -10,10 +10,9 @@
  (libraries
   user_api_domain
   user_api_usecase
-  cohttp-eio
-  http
-  uri
-  eio
+  dream
+  lwt
+  lwt_direct
   yojson
   ppx_yojson_conv_lib)
  (preprocess
