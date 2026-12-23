@@ -13,7 +13,7 @@ let user ~status user =
 
 let register body =
   let parsed =
-    let* dto = Dto.User.register_request_of_body (Eio.Flow.read_all body) in
+    let* dto = Dto.User.register_request_of_body body in
     Dto.User.to_domain dto
   in
   match parsed with

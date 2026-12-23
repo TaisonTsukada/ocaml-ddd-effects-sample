@@ -1,14 +1,21 @@
-(** メソッドとパスで Usecase を呼び分けるだけの小さなルータ。 *)
+(** Dream のルータで Usecase を呼び分けるだけの小さなルータ。 *)
 
-let path_segments resource =
-  Uri.path (Uri.of_string resource)
-  |> String.split_on_char '/'
-  |> List.filter (fun s -> s <> "")
+(** direct スタイルで書いたハンドラを Dream の [handler] に持ち上げる。
 
-let handle request body =
-  let resource = Http.Request.resource request in
-  match (Http.Request.meth request, path_segments resource) with
-  | `POST, [ "users" ] -> Handler.Users.register body
-  | `GET, [ "users"; id ] -> Handler.Users.get ~id
-  | `GET, [ "health" ] -> Handler.Health.get ()
-  | _ -> Response.not_found "route"
+    ここは {!User_api_app.Server.app} の [Lwt_direct.spawn] の中で呼ばれるので、 ハンドラの内側では
+    [Lwt_direct.await] で promise を待ってよい。待っても composition root の エフェクトハンドラは畳まれない
+    ({!User_api_app.Server} 参照)。 *)
+let direct handler request = Lwt.return (handler request)
+
+let routes =
+  [
+    Dream.post "/users"
+      (direct (fun request ->
+           Handler.Users.register (Lwt_direct.await (Dream.body request))));
+    Dream.get "/users/:id"
+      (direct (fun request -> Handler.Users.get ~id:(Dream.param request "id")));
+    Dream.get "/health" (direct (fun _ -> Handler.Health.get ()));
+    Dream.any "/**" (direct (fun _ -> Response.not_found "route"));
+  ]
+
+let handle = Dream.router routes

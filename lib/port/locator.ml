@@ -5,7 +5,7 @@
     を知らない。答えるハンドラを決めるのは composition root ([User_api_app.Composition_root])。
 
     action の戻り値に [result] のような制約は置かない。Port は常にドメインの値を返し、 「見つからない」のような業務上の分岐は ADT
-    で表現する。接続断などの不測の事態は Gateway が例外を投げてプロセスを落とすので、型には現れない。 *)
+    で表現する。接続断などの不測の事態は Gateway が例外を投げる (Dream が 500 にする) ので、型には現れない。 *)
 
 type _ action = ..
 type _ Effect.t += Inject : 'a action -> 'a Effect.t

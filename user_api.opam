@@ -3,7 +3,7 @@ opam-version: "2.0"
 synopsis:
   "User registration API: effect-based dependency injection on the REST/Usecase/Port/Gateway/Driver architecture"
 description:
-  "Reimplementation of nymphium's \"dependencies lifted into effects\" article, laid out along the REST / Usecase / Port / Gateway (anti-corruption layer) / Driver architecture. Built on OCaml 5 effects, Eio and cohttp-eio."
+  "Reimplementation of nymphium's \"dependencies lifted into effects\" article, laid out along the REST / Usecase / Port / Gateway (anti-corruption layer) / Driver architecture. Built on OCaml 5 effects and Dream."
 maintainer: ["TaisonTsukada"]
 authors: ["TaisonTsukada"]
 license: "MIT"
@@ -11,17 +11,13 @@ homepage: "https://github.com/TaisonTsukada/ocaml-ddd-effects-sample"
 bug-reports:
   "https://github.com/TaisonTsukada/ocaml-ddd-effects-sample/issues"
 depends: [
-  "ocaml" {>= "5.3"}
-  "dune" {>= "3.24"}
-  "eio"
-  "eio_main"
-  "cohttp-eio"
-  "http"
-  "uri"
+  "ocaml" {>= "5.5"}
+  "dune" {>= "3.25"}
+  "dream"
+  "lwt"
+  "lwt_direct"
   "yojson"
   "ppx_yojson_conv"
-  "logs"
-  "fmt"
   "alcotest" {with-test}
   "odoc" {with-doc}
 ]
